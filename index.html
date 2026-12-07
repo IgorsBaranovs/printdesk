@@ -239,6 +239,11 @@
               <option value="TPU">TPU</option>
               <option value="Другой">Другой</option>
             </select>
+            <select id="spool-sort" class="filter-select" onchange="update()">
+              <option value="weight-asc" selected>Сначала меньше остаток</option>
+              <option value="weight-desc">Сначала больше остаток</option>
+              <option value="default">По умолчанию</option>
+            </select>
             <div class="inventory-count-label" id="inventory-count-label">0 катушек</div>
           </div>
 
@@ -1243,6 +1248,10 @@
       document.getElementById('mnav-' + page)?.classList.add('active');
       document.getElementById('breadcrumb').innerHTML = `Рабочее пространство <span>/</span> ${titles[page] || 'Обзор'}`;
 
+      if (page === 'spools') {
+        const sortEl = document.getElementById('spool-sort');
+        if (sortEl) sortEl.value = 'weight-asc';
+      }
       if (page === 'calc') fillSelect();
       update();
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1267,24 +1276,33 @@
 
       const searchVal = (document.getElementById('spool-search')?.value || '').trim().toLowerCase();
       const materialFilter = (document.getElementById('spool-material-filter')?.value || '').trim();
+      const sortVal = document.getElementById('spool-sort')?.value || 'weight-asc';
+
       const filteredSpools = spools.filter(function(s) {
         if (materialFilter && s.material !== materialFilter) return false;
         if (!searchVal) return true;
         return `${s.name} ${s.material} ${s.manufacturer} ${s.notes}`.toLowerCase().includes(searchVal);
       });
 
+      const sortedSpools = [...filteredSpools];
+      if (sortVal === 'weight-asc') {
+        sortedSpools.sort((a, b) => (Number(a.weight) || 0) - (Number(b.weight) || 0));
+      } else if (sortVal === 'weight-desc') {
+        sortedSpools.sort((a, b) => (Number(b.weight) || 0) - (Number(a.weight) || 0));
+      }
+
       const countLabelEl = document.getElementById('inventory-count-label');
       if (countLabelEl) {
-        countLabelEl.textContent = `${filteredSpools.length} ${pluralRu(filteredSpools.length, 'катушка', 'катушки', 'катушек')}`;
+        countLabelEl.textContent = `${sortedSpools.length} ${pluralRu(sortedSpools.length, 'катушка', 'катушки', 'катушек')}`;
       }
 
       const spoolsListEl = document.getElementById('spools-list');
-      if (!filteredSpools.length) {
+      if (!sortedSpools.length) {
         spoolsListEl.innerHTML = spools.length
           ? '<div class="empty-state"><div class="empty-state-icon">⌕</div>Ничего не найдено по вашему запросу.</div>'
           : '<div class="empty-state"><div class="empty-state-icon">▤</div>Склад пока пуст.<br>Нажмите «+ Добавить катушку», чтобы добавить первую катушку.</div>';
       } else {
-        spoolsListEl.innerHTML = `<div class="inventory-grid">${filteredSpools.map(function(s) {
+        spoolsListEl.innerHTML = `<div class="inventory-grid">${sortedSpools.map(function(s) {
           const initW = Math.max(Number(s.initWeight) || 1000, 1);
           const pct = Math.max(0, Math.min(100, (Number(s.weight) / initW) * 100));
           const barClass = s.weight < 50 ? 'crit' : (s.weight <= 150 ? 'warn' : '');
