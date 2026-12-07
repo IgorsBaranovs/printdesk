@@ -842,7 +842,7 @@
       row.innerHTML = `
         <select class="calc-spool-select" onchange="calculate()">${optionsHtml}</select>
         <input type="number" class="calc-weight-input" placeholder="Вес (г)" value="${weightVal}" min="0" oninput="calculate()">
-        <button type="button" class="btn-remove-material" onclick="removeCalcMaterialRow('${rowId}')">✕</button>
+        <button type="button" class="delete" title="Удалить строку" onclick="removeCalcMaterialRow('${rowId}')">${iconAction('delete')}</button>
       `;
       container.appendChild(row);
       calculate();
