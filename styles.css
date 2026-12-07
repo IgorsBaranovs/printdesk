@@ -942,18 +942,33 @@ button {
 
 .delete,
 .edit {
-  background: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  background: transparent;
   border: 0;
-  font-size: 14px;
-  padding: 4px 6px;
-  border-radius: 6px;
+  padding: 0;
+  border-radius: 7px;
+  transition: .15s;
 }
 
 .delete {
+  color: #9da49a;
+}
+
+.delete:hover {
+  background: #2b1918;
   color: #ff6b6b;
 }
 
 .edit {
+  color: #9da49a;
+}
+
+.edit:hover {
+  background: #222921;
   color: var(--green);
 }
 
