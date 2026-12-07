@@ -1282,7 +1282,7 @@
       if (!filteredSpools.length) {
         spoolsListEl.innerHTML = spools.length
           ? '<div class="empty-state"><div class="empty-state-icon">⌕</div>Ничего не найдено по вашему запросу.</div>'
-          : '<div class="empty-state"><div class="empty-state-icon">📦</div>Склад пока пуст.<br>Нажмите «+ Добавить катушку», чтобы добавить первую катушку.</div>';
+          : '<div class="empty-state"><div class="empty-state-icon">▤</div>Склад пока пуст.<br>Нажмите «+ Добавить катушку», чтобы добавить первую катушку.</div>';
       } else {
         spoolsListEl.innerHTML = `<div class="inventory-grid">${filteredSpools.map(function(s) {
           const initW = Math.max(Number(s.initWeight) || 1000, 1);
@@ -1355,7 +1355,7 @@
       if (!filteredHistory.length) {
         historyElement.innerHTML = history.length
           ? '<div class="empty-state"><div class="empty-state-icon">⌕</div>Ничего не найдено по вашему запросу.</div>'
-          : '<div class="empty-state"><div class="empty-state-icon">📋</div>История печати пока пуста.<br>Выполните первый расчёт и сохраните его.</div>';
+          : '<div class="empty-state"><div class="empty-state-icon">◷</div>История печати пока пуста.<br>Выполните первый расчёт и сохраните его.</div>';
         return;
       }
 
