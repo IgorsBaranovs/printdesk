@@ -610,6 +610,12 @@ button {
   flex: 1;
 }
 
+.material-row .delete {
+  width: 34px;
+  height: 38px;
+  flex: none;
+}
+
 .btn-remove-material {
   background: none;
   border: 0;
