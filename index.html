@@ -71,7 +71,7 @@
         <button class="btn secondary small" style="width:100%" onclick="logout()">Выйти из аккаунта</button>
         <div class="sidebar-foot">
           <span>PrintDesk</span>
-          <span>Cloud v4</span>
+          <span>Cloud v5</span>
         </div>
       </div>
     </aside>
@@ -225,6 +225,16 @@
               <span>⌕</span>
               <input id="spool-search" type="search" placeholder="Поиск по названию, материалу или бренду" oninput="update()">
             </div>
+            <select id="spool-material-filter" class="filter-select" onchange="update()">
+              <option value="">Все материалы</option>
+              <option value="PLA">PLA</option>
+              <option value="PLA+">PLA+</option>
+              <option value="PETG">PETG</option>
+              <option value="ASA">ASA</option>
+              <option value="ABS">ABS</option>
+              <option value="TPU">TPU</option>
+              <option value="Другой">Другой</option>
+            </select>
             <div class="inventory-count-label" id="inventory-count-label">0 катушек</div>
           </div>
 
@@ -236,8 +246,8 @@
           <div class="page-heading">
             <div>
               <div class="eyebrow">Архив работ</div>
-              <h1>История заказов</h1>
-              <p>Просмотр, редактирование, возврат пластика при удалении и экспорт в CSV.</p>
+              <h1>История печати</h1>
+              <p>Все расчёты и детали ваших изделий.</p>
             </div>
             <button class="btn secondary small" onclick="exportHistoryCSV()">📥 Экспорт CSV</button>
           </div>
@@ -245,8 +255,14 @@
           <div class="inventory-toolbar">
             <div class="search-box">
               <span>⌕</span>
-              <input id="history-search" type="search" placeholder="Поиск по модели, катушке или заметкам" oninput="update()">
+              <input id="history-search" type="search" placeholder="Поиск по изделию или материалу" oninput="update()">
             </div>
+            <select id="history-period-filter" class="filter-select" onchange="update()">
+              <option value="all">За всё время</option>
+              <option value="today">Сегодня</option>
+              <option value="7d">За 7 дней</option>
+              <option value="30d">За 30 дней</option>
+            </select>
             <div class="inventory-count-label" id="history-count-label">0 записей</div>
           </div>
 
@@ -408,7 +424,7 @@
       </div>
       <div class="field">
         <label>Дата</label>
-        <input id="history-edit-date" type="text" placeholder="13.08.2026">
+        <input id="history-edit-date" type="text" placeholder="07.12.2026">
       </div>
       <div class="field">
         <label>Заметки</label>
@@ -458,6 +474,40 @@
       if (m10 === 1) return one;
       if (m10 >= 2 && m10 <= 4) return few;
       return many;
+    }
+
+    function parseRecordDate(item) {
+      if (item.date) {
+        const m = String(item.date).trim().match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/);
+        if (m) {
+          const d = new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]));
+          if (!isNaN(d.getTime())) return d;
+        }
+      }
+      if (item.createdAt) {
+        const d = new Date(item.createdAt);
+        if (!isNaN(d.getTime())) return d;
+      }
+      return null;
+    }
+
+    function formatBadgeDate(item) {
+      const d = parseRecordDate(item);
+      if (!d) return { day: '—', month: '', rel: item.date || '' };
+      const day = String(d.getDate());
+      const month = d.toLocaleDateString('ru-RU', { month: 'short' }).replace('.', '').trim();
+
+      const now = new Date();
+      const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+      const startItem = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+      const diffDays = Math.round((startToday - startItem) / 86400000);
+
+      let rel = item.date || d.toLocaleDateString('ru-RU');
+      if (diffDays === 0) rel = 'Сегодня';
+      else if (diffDays === 1) rel = 'Вчера';
+      else if (diffDays > 1 && diffDays < 7) rel = `${diffDays} ${pluralRu(diffDays, 'день', 'дня', 'дней')} назад`;
+
+      return { day, month, rel };
     }
 
     function status(text, error = false) {
@@ -607,6 +657,7 @@
           cost: Number(x.cost || 0),
           profit: Number(x.profit || 0),
           date: x.date || (x.created_at ? new Date(x.created_at).toLocaleDateString('ru-RU') : ''),
+          createdAt: x.created_at || '',
           spoolId: x.spool_id ? Number(x.spool_id) : null,
           spoolName: x.spool_name || '',
           color: x.color || '',
@@ -995,8 +1046,8 @@
         ${item.photoUrl ? `<img class="history-photo" src="${esc(item.photoUrl)}" alt="${esc(item.name)}">` : ''}
         <div class="detail-row"><span class="detail-label">Модель</span><span class="detail-value">${esc(item.name)}</span></div>
         <div class="detail-row"><span class="detail-label">Дата</span><span class="detail-value">${esc(item.date)}</span></div>
-        <div class="detail-row"><span class="detail-label">Вес</span><span class="detail-value">${Number(item.weight).toFixed(1)} г</span></div>
-        <div class="detail-row"><span class="detail-label">Себестоимость</span><span class="detail-value">${Number(item.cost).toFixed(2)} €</span></div>
+        <div class="detail-row"><span class="detail-label">Вес</span><span class="detail-value">${Number(item.weight).toFixed(0)} г</span></div>
+        <div class="detail-row"><span class="detail-label">Себестоимость</span><span class="detail-value">${Number(item.cost).toFixed(2).replace('.', ',')} €</span></div>
         ${printTimeText ? `<div class="detail-row"><span class="detail-label">Время печати</span><span class="detail-value">${esc(printTimeText)}</span></div>` : ''}
         <div class="detail-row"><span class="detail-label">Катушка</span><span class="detail-value">${esc(spoolName)}</span></div>
         <div class="detail-row"><span class="detail-label">Цвет</span><span class="detail-value" style="display:flex; align-items:center; justify-content:flex-end;">${colorDotsHtml}</span></div>
@@ -1195,7 +1246,9 @@
       document.getElementById('profit').textContent = profit.toFixed(2) + ' €';
 
       const searchVal = (document.getElementById('spool-search')?.value || '').trim().toLowerCase();
+      const materialFilter = (document.getElementById('spool-material-filter')?.value || '').trim();
       const filteredSpools = spools.filter(function(s) {
+        if (materialFilter && s.material !== materialFilter) return false;
         if (!searchVal) return true;
         return `${s.name} ${s.material} ${s.manufacturer} ${s.notes}`.toLowerCase().includes(searchVal);
       });
@@ -1255,7 +1308,20 @@
       }
 
       const historySearchVal = (document.getElementById('history-search')?.value || '').trim().toLowerCase();
+      const periodFilter = document.getElementById('history-period-filter')?.value || 'all';
+      const now = new Date();
+      const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+
       const filteredHistory = history.filter(function(h) {
+        if (periodFilter !== 'all') {
+          const recDate = parseRecordDate(h);
+          if (!recDate) return false;
+          const startRec = new Date(recDate.getFullYear(), recDate.getMonth(), recDate.getDate()).getTime();
+          const diffDays = Math.round((startToday - startRec) / 86400000);
+          if (periodFilter === 'today' && diffDays !== 0) return false;
+          if (periodFilter === '7d' && (diffDays < 0 || diffDays > 6)) return false;
+          if (periodFilter === '30d' && (diffDays < 0 || diffDays > 29)) return false;
+        }
         if (!historySearchVal) return true;
         return `${h.name} ${h.spoolName} ${h.notes} ${h.date}`.toLowerCase().includes(historySearchVal);
       });
@@ -1273,56 +1339,69 @@
         return;
       }
 
-      historyElement.innerHTML = `<div class="history-grid">${filteredHistory.map(function(h) {
+      historyElement.innerHTML = `<div class="history-stack">${filteredHistory.map(function(h) {
         let color = h.color || '';
         let spoolName = h.spoolName || '';
-        if ((!color || !spoolName) && h.spoolId) {
+        let materialLabel = '';
+
+        if (h.spoolId) {
           const spool = spools.find(s => s.id === h.spoolId);
           if (spool) {
             if (!color) color = spool.color || '';
             if (!spoolName) spoolName = spool.name;
+            if (spool.material) materialLabel = spool.material;
           }
+        }
+        if (!materialLabel && spoolName) {
+          const matchedSpool = spools.find(s => spoolName.toLowerCase().includes(s.name.toLowerCase()));
+          if (matchedSpool?.material) materialLabel = matchedSpool.material;
         }
         if (!color) color = '#666666';
 
         const dots = color.split(',').map(c =>
-          `<span class="color-dot" style="background:${esc(c.trim())}; margin-right:5px;"></span>`
+          `<span class="color-dot" style="background:${esc(c.trim())}"></span>`
         ).join('');
 
         const rawNotes = h.notes || '';
         const timeMatch = rawNotes.match(/⏱️\s*Время печати:\s*([^\n]+)/);
-        const printTimeBadge = timeMatch ? `<div class="history-badge">⏱️ ${esc(timeMatch[1].trim())}</div>` : '';
-        const photoBadge = h.photoUrl ? `<div class="history-badge">📷 Фото прикреплено</div>` : '';
+        const timeShort = timeMatch ? timeMatch[1].trim() : '';
+
+        const metaParts = [];
+        if (materialLabel) metaParts.push(esc(materialLabel));
+        if (timeShort) metaParts.push(esc(timeShort));
+        if (!metaParts.length && spoolName) metaParts.push(esc(spoolName));
+
+        const badgeDate = formatBadgeDate(h);
+        const priceFormatted = `${Number(h.cost).toFixed(2).replace('.', ',')} €`;
 
         return `
-          <article class="history-card" onclick="openHistory(${h.id})">
-            <div>
-              <div class="history-card-top">
-                <div>
-                  <div class="history-card-title">${esc(h.name)}</div>
-                  <div class="history-card-date">${esc(h.date || 'Без даты')}</div>
-                </div>
-                <div class="history-card-actions" onclick="event.stopPropagation()">
-                  <button class="edit" onclick="editHistory(${h.id})" title="Редактировать">✏️</button>
-                  <button class="delete" onclick="deleteHistory(${h.id})" title="Удалить">🗑️</button>
-                </div>
-              </div>
+          <article class="history-row" onclick="openHistory(${h.id})">
+            <div class="history-date-badge">
+              <span class="history-date-day">${esc(badgeDate.day)}</span>
+              ${badgeDate.month ? `<span class="history-date-month">${esc(badgeDate.month)}</span>` : ''}
+            </div>
 
-              <div class="history-metrics">
-                <span>Вес: <b>${Number(h.weight).toFixed(1)} г</b></span>
-                <span>Себестоимость: <b>${Number(h.cost).toFixed(2)} €</b></span>
+            <div class="history-main">
+              <div class="history-title">${esc(h.name)}</div>
+              <div class="history-sub">
+                ${dots}
+                <span>${metaParts.join(' · ') || 'Без материала'}</span>
               </div>
-
-              <div class="history-spools-line">${dots}<span>${spoolName ? esc(spoolName) : 'Цвет не указан'}</span></div>
-              <div style="display:flex; gap:6px; flex-wrap:wrap;">
-                ${printTimeBadge}
-                ${photoBadge}
+              <div class="history-pills">
+                <span class="history-pill">${Number(h.weight).toFixed(0)} г</span>
+                ${h.photoUrl ? '<span class="history-pill">Фото</span>' : ''}
               </div>
             </div>
 
-            <div class="history-card-footer" onclick="event.stopPropagation()">
-              <button type="button" class="btn secondary" onclick="openHistory(${h.id})">Открыть</button>
-              <button type="button" class="btn secondary" onclick="editHistory(${h.id})">Изменить</button>
+            <div class="history-right">
+              <div class="history-price-col">
+                <div class="history-price">${esc(priceFormatted)}</div>
+                <div class="history-rel-date">${esc(badgeDate.rel)}</div>
+              </div>
+              <div class="history-row-actions" onclick="event.stopPropagation()">
+                <button class="edit" onclick="editHistory(${h.id})" title="Редактировать">✏️</button>
+                <button class="delete" onclick="deleteHistory(${h.id})" title="Удалить">🗑️</button>
+              </div>
             </div>
           </article>
         `;
