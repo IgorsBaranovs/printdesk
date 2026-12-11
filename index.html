@@ -286,6 +286,7 @@
             <div class="inventory-count-label" id="history-count-label">0 записей</div>
           </div>
 
+          <div id="history-data-warning" class="status hidden" role="alert"></div>
           <div id="history-list"></div>
         </section>
       </div>
@@ -479,8 +480,11 @@
     let history = [];
     let monthStatMode = 'prints'; // 'prints' | 'grams'
     let realtimeChannel = null;
+    let realtimeStartSequence = 0;
     let realtimeReloadTimer = null;
     let realtimeLoading = false;
+    let dataLoadSequence = 0;
+    let historyItemsLoadError = false;
 
     document.getElementById('today-label').textContent =
       new Intl.DateTimeFormat('ru-RU', { weekday: 'short', day: 'numeric', month: 'short' }).format(new Date());
@@ -640,10 +644,10 @@
     }
 
     async function stopRealtime() {
-      if (realtimeChannel) {
-        try { await db.removeChannel(realtimeChannel); } catch (e) { console.error(e); }
-        realtimeChannel = null;
-      }
+      const channel = realtimeChannel;
+      realtimeChannel = null;
+      if (!channel) return;
+      try { await db.removeChannel(channel); } catch (e) { console.error(e); }
     }
 
     function scheduleRealtimeReload(reason) {
@@ -657,10 +661,12 @@
       }, 300);
     }
 
-    function startRealtime() {
-      if (!currentUser) return;
-      stopRealtime();
-      const userId = currentUser.id;
+    async function startRealtime() {
+      const startSequence = ++realtimeStartSequence;
+      const userId = currentUser?.id;
+      if (!userId) return;
+      await stopRealtime();
+      if (startSequence !== realtimeStartSequence || currentUser?.id !== userId) return;
       realtimeChannel = db.channel('printdesk-' + userId)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'spools', filter: 'user_id=eq.' + userId },
           () => scheduleRealtimeReload('Изменились катушки'))
@@ -681,11 +687,16 @@
     }
 
     async function resetSessionState() {
+      realtimeStartSequence++;
+      dataLoadSequence++;
       await stopRealtime();
       if (realtimeReloadTimer) { clearTimeout(realtimeReloadTimer); realtimeReloadTimer = null; }
       currentUser = null;
       spools = [];
       history = [];
+      historyItemsLoadError = false;
+      const warning = document.getElementById('history-data-warning');
+      if (warning) { warning.textContent = ''; warning.classList.add('hidden'); }
       setUserEmailDisplay('—');
       showLogin();
     }
@@ -696,7 +707,7 @@
       document.getElementById('app').classList.remove('hidden');
       setUserEmailDisplay(currentUser.email);
       await loadData();
-      startRealtime();
+      if (currentUser?.id === user.id) await startRealtime();
     }
 
     async function checkAuth() {
@@ -733,19 +744,23 @@
 
     async function loadData(isRealtime = false) {
       if (!currentUser) { showLogin(); return; }
+      const requestedUserId = currentUser.id;
+      const requestSequence = ++dataLoadSequence;
       status(isRealtime ? 'Синхронизация...' : 'Загружаю данные...');
 
       const [spoolResult, historyResult, itemsResult] = await Promise.all([
-        db.from('spools').select('*').eq('user_id', currentUser.id).order('created_at', { ascending: true }),
-        db.from('print_history').select('*').eq('user_id', currentUser.id).order('created_at', { ascending: false }),
-        db.from('print_history_spools').select('*').eq('user_id', currentUser.id).order('id', { ascending: true })
+        db.from('spools').select('*').eq('user_id', requestedUserId).order('created_at', { ascending: true }),
+        db.from('print_history').select('*').eq('user_id', requestedUserId).order('created_at', { ascending: false }),
+        db.from('print_history_spools').select('*').eq('user_id', requestedUserId).order('id', { ascending: true })
       ]);
 
+      if (currentUser?.id !== requestedUserId || requestSequence !== dataLoadSequence) return;
       if (spoolResult.error) { console.error(spoolResult.error); status('Ошибка загрузки катушек', true); return; }
       if (historyResult.error) { console.error(historyResult.error); status('Ошибка загрузки истории', true); return; }
-      if (itemsResult.error) { console.warn('Ошибка загрузки позиций катушек:', itemsResult.error); }
+      const itemsLoadError = !!itemsResult.error;
+      if (itemsResult.error) console.warn('Ошибка загрузки позиций катушек:', itemsResult.error);
 
-      spools = (spoolResult.data || []).map(function(x) {
+      const loadedSpools = (spoolResult.data || []).map(function(x) {
         return {
           id: Number(x.id),
           name: x.name || 'Без названия',
@@ -774,7 +789,7 @@
         });
       });
 
-      history = (historyResult.data || []).map(function(x) {
+      const loadedHistory = (historyResult.data || []).map(function(x) {
         const id = Number(x.id);
         return {
           id,
@@ -794,14 +809,28 @@
         };
       });
 
-      await Promise.all(history.map(async function(item) {
+      await Promise.all(loadedHistory.map(async function(item) {
         if (!item.photoPath) return;
         const signed = await db.storage.from(PHOTO_BUCKET).createSignedUrl(item.photoPath, 60 * 60 * 24);
         if (!signed.error && signed.data) item.photoUrl = signed.data.signedUrl || '';
       }));
 
-      debug('User ID: ' + currentUser.id + ' | Катушек: ' + spools.length + ' | Истории: ' + history.length + ' | Realtime');
-      status('Синхронизировано · ' + spools.length + ' катушек · ' + history.length + ' записей');
+      if (currentUser?.id !== requestedUserId || requestSequence !== dataLoadSequence) return;
+      spools = loadedSpools;
+      history = loadedHistory;
+      historyItemsLoadError = itemsLoadError;
+      const warning = document.getElementById('history-data-warning');
+      if (warning) {
+        warning.textContent = historyItemsLoadError
+          ? 'Не удалось загрузить расход по катушкам. Редактирование записей истории временно отключено; обновите данные и попробуйте снова.'
+          : '';
+        warning.classList.toggle('hidden', !historyItemsLoadError);
+      }
+      debug('User ID: ' + requestedUserId + ' | Катушек: ' + spools.length + ' | Истории: ' + history.length + ' | Realtime');
+      status(historyItemsLoadError
+        ? 'Данные загружены частично: не удалось загрузить позиции катушек истории.'
+        : 'Синхронизировано · ' + spools.length + ' катушек · ' + history.length + ' записей',
+      historyItemsLoadError);
       update();
     }
 
@@ -842,7 +871,7 @@
       const name = document.getElementById('spool-name').value.trim();
       const material = document.getElementById('spool-material').value;
       const color = document.getElementById('spool-color').value;
-      const initWeight = Number(document.getElementById('spool-init-weight').value) || 1000;
+      const initWeight = Number(document.getElementById('spool-init-weight').value);
       const weight = Number(document.getElementById('spool-weight').value);
       const price = Number(document.getElementById('spool-price').value);
       const manufacturer = document.getElementById('spool-manufacturer').value.trim();
@@ -850,9 +879,17 @@
       const notes = document.getElementById('spool-notes').value.trim();
 
       if (!name) { alert('Введите название катушки.'); return; }
-      if (initWeight <= 0) { alert('Вес полной катушки должен быть больше 0.'); return; }
-      if (weight < 0) { alert('Остаток не может быть отрицательным.'); return; }
-      if (price < 0) { alert('Цена не может быть отрицательной.'); return; }
+      if (!document.getElementById('spool-weight').value.trim()
+          || !document.getElementById('spool-price').value.trim()) {
+        alert('Укажите остаток и цену катушки.');
+        return;
+      }
+      if (!Number.isFinite(initWeight) || initWeight <= 0) { alert('Вес полной катушки должен быть больше 0.'); return; }
+      if (!Number.isFinite(weight) || weight < 0 || weight > initWeight) {
+        alert('Остаток должен быть от 0 до веса полной катушки.');
+        return;
+      }
+      if (!Number.isFinite(price) || price < 0) { alert('Укажите корректную цену (0 или больше).'); return; }
 
       if (editingId) {
         const res = await db.from('spools').update({
@@ -918,9 +955,11 @@
       const id = Number(document.getElementById('adjust-spool-id').value);
       const spool = spools.find(x => x.id === id);
       if (!spool) return;
-      const newWeight = Number(document.getElementById('adjust-spool-weight').value);
-      if (isNaN(newWeight) || newWeight < 0) {
-        alert('Укажите корректный остаток (0 или больше).');
+      const weightInput = document.getElementById('adjust-spool-weight');
+      const newWeight = Number(weightInput.value);
+      const maxWeight = Number(spool.initWeight) || 1000;
+      if (!weightInput.value.trim() || !Number.isFinite(newWeight) || newWeight < 0 || newWeight > maxWeight) {
+        alert(`Укажите остаток от 0 до ${maxWeight} г.`);
         return;
       }
       const res = await db.from('spools').update({ weight: newWeight })
@@ -1084,9 +1123,15 @@
 
       for (let i = 0; i < selects.length; i++) {
         const spoolId = Number(selects[i].value);
-        const weight = Number(weights[i].value) || 0;
+        const rawWeight = weights[i].value.trim();
+        if (!rawWeight) continue;
+        const weight = Number(rawWeight);
+        if (!Number.isFinite(weight) || weight < 0) {
+          alert('Укажите корректный вес для каждой катушки (0 или больше).');
+          return;
+        }
         const spool = spools.find(s => s.id === spoolId);
-        if (!spool || weight <= 0) continue;
+        if (!spool || weight === 0) continue;
 
         totalWeight += weight;
         totalMaterialCost += weight * (spool.price / (spool.initWeight || 1000));
@@ -1113,8 +1158,16 @@
         }
       }
 
-      const hours = Number(document.getElementById('calc-hours').value) || 0;
-      const minutes = Number(document.getElementById('calc-minutes').value) || 0;
+      const hours = Number(document.getElementById('calc-hours').value);
+      const minutes = Number(document.getElementById('calc-minutes').value);
+      if (!Number.isFinite(hours) || hours < 0) {
+        alert('Укажите корректное время печати: часы должны быть 0 или больше.');
+        return;
+      }
+      if (!Number.isInteger(minutes) || minutes < 0 || minutes > 59) {
+        alert('Укажите минуты от 0 до 59.');
+        return;
+      }
       const time = hours + (minutes / 60);
       const printTimeStr = `Время печати: ${hours} ч ${minutes} мин`;
       const cost = totalMaterialCost + (time * ELEC) + (time * AMORT);
@@ -1257,6 +1310,10 @@
     }
 
     function editHistory(id) {
+      if (historyItemsLoadError) {
+        alert('Нельзя редактировать историю, пока не загружены позиции катушек. Обновите данные и попробуйте снова.');
+        return;
+      }
       const item = history.find(x => x.id === id);
       if (!item) return;
       closeHistoryModal();
@@ -1319,17 +1376,25 @@
     }
 
     async function saveHistoryEdit() {
+      if (historyItemsLoadError) {
+        alert('Нельзя сохранить изменения, пока не загружены позиции катушек. Обновите данные и попробуйте снова.');
+        return;
+      }
       const id = Number(document.getElementById('editing-history-id').value);
       const item = history.find(x => x.id === id);
       if (!item) return;
 
       const name = document.getElementById('history-edit-name').value.trim() || 'Деталь';
-      const newCost = Number(document.getElementById('history-edit-cost').value);
+      const costInput = document.getElementById('history-edit-cost');
+      const newCost = Number(costInput.value);
       const date = document.getElementById('history-edit-date').value.trim();
       const notes = document.getElementById('history-edit-notes').value.trim();
       const newPhotoFile = document.getElementById('history-edit-photo')?.files?.[0] || null;
 
-      if (isNaN(newCost) || newCost < 0) { alert('Стоимость не может быть отрицательной.'); return; }
+      if (!costInput.value.trim() || !Number.isFinite(newCost) || newCost < 0) {
+        alert('Укажите корректную стоимость (0 или больше).');
+        return;
+      }
 
       const spoolInputs = document.querySelectorAll('.history-spool-weight-input');
       let newWeight = Number(document.getElementById('history-edit-weight').value);
@@ -1341,7 +1406,10 @@
 
         for (const inp of spoolInputs) {
           const w = Number(inp.value);
-          if (isNaN(w) || w < 0) { alert('Укажите корректный вес для каждой катушки.'); return; }
+          if (!inp.value.trim() || !Number.isFinite(w) || w < 0) {
+            alert('Укажите корректный вес для каждой катушки.');
+            return;
+          }
           sum += w;
           spoolEdits.push({
             item_id: Number(inp.dataset.itemId),
@@ -1352,7 +1420,7 @@
 
         if (sum <= 0) { alert('Общий вес должен быть больше 0.'); return; }
         newWeight = sum;
-      } else if (isNaN(newWeight) || newWeight <= 0) {
+      } else if (!Number.isFinite(newWeight) || newWeight <= 0) {
         alert('Вес должен быть больше 0.');
         return;
       }
