@@ -1229,9 +1229,6 @@
                 class="history-spool-weight-input"
                 data-item-id="${sp.id}"
                 data-spool-id="${sp.spoolId || ''}"
-                data-spool-name="${esc(sp.spoolName || '')}"
-                data-color="${esc(sp.color || '#888888')}"
-                data-orig-weight="${Number(sp.weight) || 0}"
                 value="${Number(sp.weight) || 0}"
                 oninput="syncWeightFromSpoolInputs()"
                 style="width:110px;">
@@ -1275,73 +1272,46 @@
       const notes = document.getElementById('history-edit-notes').value.trim();
       const newPhotoFile = document.getElementById('history-edit-photo')?.files?.[0] || null;
 
-      if (newCost < 0) { alert('Стоимость не может быть отрицательной.'); return; }
+      if (isNaN(newCost) || newCost < 0) { alert('Стоимость не может быть отрицательной.'); return; }
 
       const spoolInputs = document.querySelectorAll('.history-spool-weight-input');
       let newWeight = Number(document.getElementById('history-edit-weight').value);
+      let spoolEdits = null;
 
       if (spoolInputs.length > 0) {
-        const edits = [];
+        spoolEdits = [];
         let sum = 0;
 
         for (const inp of spoolInputs) {
           const w = Number(inp.value);
           if (isNaN(w) || w < 0) { alert('Укажите корректный вес для каждой катушки.'); return; }
-          const origW = Number(inp.dataset.origWeight) || 0;
-          const spoolId = inp.dataset.spoolId ? Number(inp.dataset.spoolId) : null;
-          const itemId = Number(inp.dataset.itemId);
-          const spoolName = inp.dataset.spoolName || 'Катушка';
-          const color = inp.dataset.color || '#888888';
-          const diff = origW - w;
           sum += w;
-          edits.push({ itemId, spoolId, spoolName, color, newW: w, diff });
+          spoolEdits.push({
+            item_id: Number(inp.dataset.itemId),
+            spool_id: inp.dataset.spoolId ? Number(inp.dataset.spoolId) : null,
+            weight: w
+          });
         }
 
         if (sum <= 0) { alert('Общий вес должен быть больше 0.'); return; }
         newWeight = sum;
-
-        for (const ed of edits) {
-          if (ed.diff !== 0 && ed.spoolId) {
-            const spRes = await db.from('spools').select('weight').eq('id', ed.spoolId).eq('user_id', currentUser.id).single();
-            if (spRes.error) { alert('Не удалось получить катушку:\n' + spRes.error.message); return; }
-            const curW = Number(spRes.data.weight || 0);
-            if (ed.diff < 0 && curW < Math.abs(ed.diff)) {
-              alert(`На катушке "${ed.spoolName}" недостаточно пластика для увеличения веса.`);
-              return;
-            }
-            const updSp = await db.from('spools').update({ weight: curW + ed.diff })
-              .eq('id', ed.spoolId).eq('user_id', currentUser.id);
-            if (updSp.error) { alert('Ошибка изменения остатка катушки:\n' + updSp.error.message); return; }
-          }
-          if (ed.diff !== 0) {
-            const updItem = await db.from('print_history_spools').update({ weight: ed.newW })
-              .eq('id', ed.itemId).eq('user_id', currentUser.id);
-            if (updItem.error) { alert('Ошибка обновления позиции расхода:\n' + updItem.error.message); return; }
-          }
-        }
-      } else {
-        if (newWeight <= 0) { alert('Вес должен быть больше 0.'); return; }
-        const difference = item.weight - newWeight;
-        if (difference !== 0 && item.spoolId) {
-          const spRes = await db.from('spools').select('weight').eq('id', item.spoolId).eq('user_id', currentUser.id).single();
-          if (spRes.error) { alert('Не удалось получить катушку:\n' + spRes.error.message); return; }
-          const curW = Number(spRes.data.weight || 0);
-          if (difference < 0 && curW < Math.abs(difference)) {
-            alert('На катушке недостаточно пластика для такого изменения.');
-            return;
-          }
-          const updSp = await db.from('spools').update({ weight: curW + difference })
-            .eq('id', item.spoolId).eq('user_id', currentUser.id);
-          if (updSp.error) { alert('Ошибка изменения остатка катушки:\n' + updSp.error.message); return; }
-        }
+      } else if (isNaN(newWeight) || newWeight <= 0) {
+        alert('Вес должен быть больше 0.');
+        return;
       }
 
-      const updHist = await db.from('print_history').update({
-        name, weight: newWeight, cost: newCost, date: date || null, notes: notes || null
-      }).eq('id', id).eq('user_id', currentUser.id);
+      const rpcRes = await db.rpc('update_print_history', {
+        p_history_id: id,
+        p_name: name,
+        p_weight: newWeight,
+        p_cost: newCost,
+        p_date: date || null,
+        p_notes: notes || null,
+        p_spool_edits: spoolEdits
+      });
 
-      if (updHist.error) {
-        alert('Ошибка редактирования истории:\n' + updHist.error.message);
+      if (rpcRes.error) {
+        alert('Ошибка редактирования истории:\n' + rpcRes.error.message);
         return;
       }
 
@@ -1366,28 +1336,14 @@
       const item = history.find(x => x.id === id);
       if (!item) return;
 
-      const delRes = await db.from('print_history').delete().eq('id', id).eq('user_id', currentUser.id);
-      if (delRes.error) { alert('Ошибка удаления истории:\n' + delRes.error.message); return; }
-
-      await deleteHistoryPhoto(item.photoPath);
-
-      if (item.spoolItems && item.spoolItems.length > 0) {
-        for (const spItem of item.spoolItems) {
-          if (!spItem.spoolId || Number(spItem.weight) <= 0) continue;
-          const spRes = await db.from('spools').select('weight').eq('id', spItem.spoolId).eq('user_id', currentUser.id).single();
-          if (!spRes.error && spRes.data) {
-            await db.from('spools').update({ weight: Number(spRes.data.weight || 0) + Number(spItem.weight || 0) })
-              .eq('id', spItem.spoolId).eq('user_id', currentUser.id);
-          }
-        }
-      } else if (item.spoolId && Number(item.weight) > 0) {
-        const spRes = await db.from('spools').select('weight').eq('id', item.spoolId).eq('user_id', currentUser.id).single();
-        if (!spRes.error && spRes.data) {
-          await db.from('spools').update({ weight: Number(spRes.data.weight || 0) + Number(item.weight || 0) })
-            .eq('id', item.spoolId).eq('user_id', currentUser.id);
-        }
+      const rpcRes = await db.rpc('delete_print_history', { p_history_id: id });
+      if (rpcRes.error) {
+        alert('Ошибка удаления истории:\n' + rpcRes.error.message);
+        return;
       }
 
+      const photoPath = rpcRes.data || item.photoPath;
+      await deleteHistoryPhoto(photoPath);
       await loadData();
     }
 
