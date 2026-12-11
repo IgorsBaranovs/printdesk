@@ -496,6 +496,63 @@
       });
     }
 
+    function formatSpoolRef(spoolId) {
+      const idNum = Number(spoolId);
+      const found = spools.find(s => Number(s.id) === idNum);
+      return found ? `«${found.name}»` : `катушке #${spoolId}`;
+    }
+
+    function formatRpcError(rawMessage) {
+      const msg = String(rawMessage || '');
+
+      if (msg.includes('User is not authenticated')) {
+        return 'Пользователь не авторизован.';
+      }
+      if (msg.includes('Invalid cost') || msg.includes('Cost cannot be negative')) {
+        return 'Некорректная стоимость.';
+      }
+      if (msg.includes('History record not found') || /History record\s+\S+\s+not found/.test(msg)) {
+        return 'Запись истории не найдена.';
+      }
+      if (msg.includes('Spool edits are required for this history record')) {
+        return 'Для этой записи необходимо указать расход по катушкам.';
+      }
+      if (msg.includes('Spool edits must include every item exactly once')) {
+        return 'Список катушек для редактирования сформирован некорректно.';
+      }
+      if (msg.includes('Invalid history spool item') || msg.includes('History spool item not found')) {
+        return 'Некорректная позиция катушки в записи.';
+      }
+      if (msg.includes('Invalid spool weight') || msg.includes('Spool weight cannot be negative')) {
+        return 'Некорректный вес для одной из катушек.';
+      }
+      if (msg.includes('Order items cannot be empty')) {
+        return 'Не указаны катушки для заказа.';
+      }
+      if (msg.includes('Item weight must be greater than 0')) {
+        return 'Вес для каждой катушки должен быть больше 0.';
+      }
+
+      const spoolNotFound = msg.match(/Spool\s+(\S+)\s+not found/);
+      if (spoolNotFound) {
+        return `Катушка (${formatSpoolRef(spoolNotFound[1])}) не найдена на складе.`;
+      }
+
+      const insufficient = msg.match(/Insufficient filament on spool\s+(\S+)/);
+      if (insufficient) {
+        return `Недостаточно пластика на ${formatSpoolRef(insufficient[1])} для такого списания.`;
+      }
+
+      if (msg.includes('Total weight must be greater than 0')) {
+        return 'Общий вес должен быть больше 0.';
+      }
+      if (msg.includes('Invalid weight') || msg.includes('Weight must be greater than 0')) {
+        return 'Некорректный вес.';
+      }
+
+      return msg || 'Неизвестная ошибка при обращении к базе данных.';
+    }
+
     function iconAction(type) {
       if (type === 'edit') {
         return `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>`;
@@ -1085,7 +1142,7 @@
 
       const rpcRes = await db.rpc('save_print_order', rpcPayload);
       if (rpcRes.error) {
-        alert('Ошибка сохранения заказа:\n' + rpcRes.error.message);
+        alert('Ошибка сохранения заказа:\n' + formatRpcError(rpcRes.error.message));
         return;
       }
 
@@ -1311,7 +1368,7 @@
       });
 
       if (rpcRes.error) {
-        alert('Ошибка редактирования истории:\n' + rpcRes.error.message);
+        alert('Ошибка редактирования истории:\n' + formatRpcError(rpcRes.error.message));
         return;
       }
 
@@ -1338,7 +1395,7 @@
 
       const rpcRes = await db.rpc('delete_print_history', { p_history_id: id });
       if (rpcRes.error) {
-        alert('Ошибка удаления истории:\n' + rpcRes.error.message);
+        alert('Ошибка удаления истории:\n' + formatRpcError(rpcRes.error.message));
         return;
       }
 
