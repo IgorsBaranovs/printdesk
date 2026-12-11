@@ -623,18 +623,32 @@
       document.getElementById('app').classList.add('hidden');
     }
 
-    async function checkAuth() {
-      const result = await db.auth.getUser();
-      if (result.error || !result.data.user) {
-        showLogin();
-        return false;
-      }
-      currentUser = result.data.user;
+    async function resetSessionState() {
+      await stopRealtime();
+      if (realtimeReloadTimer) { clearTimeout(realtimeReloadTimer); realtimeReloadTimer = null; }
+      currentUser = null;
+      spools = [];
+      history = [];
+      setUserEmailDisplay('—');
+      showLogin();
+    }
+
+    async function activateSessionUser(user) {
+      currentUser = user;
       document.getElementById('login-screen').classList.add('hidden');
       document.getElementById('app').classList.remove('hidden');
       setUserEmailDisplay(currentUser.email);
       await loadData();
       startRealtime();
+    }
+
+    async function checkAuth() {
+      const result = await db.auth.getUser();
+      if (result.error || !result.data.user) {
+        await resetSessionState();
+        return false;
+      }
+      await activateSessionUser(result.data.user);
       return true;
     }
 
@@ -652,22 +666,12 @@
         error.textContent = result.error.message;
         return;
       }
-      currentUser = result.data.user;
-      document.getElementById('login-screen').classList.add('hidden');
-      document.getElementById('app').classList.remove('hidden');
-      setUserEmailDisplay(currentUser.email);
-      await loadData();
-      startRealtime();
+      await activateSessionUser(result.data.user);
     }
 
     async function logout() {
-      await stopRealtime();
-      if (realtimeReloadTimer) { clearTimeout(realtimeReloadTimer); realtimeReloadTimer = null; }
       await db.auth.signOut();
-      currentUser = null;
-      spools = [];
-      history = [];
-      showLogin();
+      await resetSessionState();
     }
 
     async function loadData(isRealtime = false) {
@@ -1061,46 +1065,33 @@
       const notes = document.getElementById('calc-notes').value.trim();
       const photoFile = document.getElementById('calc-photo')?.files?.[0] || null;
 
-      for (const m of usedMaterials) {
-        const spRes = await db.from('spools').update({ weight: m.currentStock - m.weight })
-          .eq('id', m.spoolId).eq('user_id', currentUser.id);
-        if (spRes.error) { alert('Ошибка обновления катушек:\n' + spRes.error.message); return; }
-      }
-
-      const historyRow = {
-        name,
-        weight: totalWeight,
-        cost,
-        profit: 0,
-        date: new Date().toLocaleDateString('ru-RU'),
-        spool_name: usedMaterials.map(m => `${m.spoolName} (${m.weight}г)`).join(', '),
-        color: usedMaterials.map(m => m.color || '#888888').join(','),
-        spool_id: usedMaterials[0].spoolId,
-        notes: notes ? `${notes}\n\n${printTimeStr}` : printTimeStr,
-        user_id: currentUser.id
-      };
-
-      const histRes = await db.from('print_history').insert(historyRow).select('id').single();
-      if (histRes.error) { alert('Ошибка сохранения истории:\n' + histRes.error.message); return; }
-
-      const historyId = histRes.data.id;
-      const detailRows = usedMaterials.map(function(m) {
-        return {
-          history_id: historyId,
+      const rpcPayload = {
+        p_name: name,
+        p_total_weight: totalWeight,
+        p_cost: cost,
+        p_profit: 0,
+        p_date: new Date().toLocaleDateString('ru-RU'),
+        p_spool_name: usedMaterials.map(m => `${m.spoolName} (${m.weight}г)`).join(', '),
+        p_color: usedMaterials.map(m => m.color || '#888888').join(','),
+        p_spool_id: usedMaterials[0].spoolId,
+        p_notes: notes ? `${notes}\n\n${printTimeStr}` : printTimeStr,
+        p_items: usedMaterials.map(m => ({
           spool_id: m.spoolId,
           spool_name: m.spoolName,
-          color: m.color,
-          weight: m.weight,
-          user_id: currentUser.id
-        };
-      });
+          color: m.color || '#888888',
+          weight: m.weight
+        }))
+      };
 
-      const itemsRes = await db.from('print_history_spools').insert(detailRows);
-      if (itemsRes.error) {
-        console.warn('Не удалось записать позиции в print_history_spools:', itemsRes.error);
+      const rpcRes = await db.rpc('save_print_order', rpcPayload);
+      if (rpcRes.error) {
+        alert('Ошибка сохранения заказа:\n' + rpcRes.error.message);
+        return;
       }
 
-      if (photoFile) {
+      const historyId = Number(rpcRes.data);
+
+      if (photoFile && historyId) {
         try {
           const photoPath = await uploadHistoryPhoto(photoFile, historyId);
           const upPhoto = await db.from('print_history').update({ photo_path: photoPath }).eq('id', historyId).eq('user_id', currentUser.id);
@@ -1301,7 +1292,7 @@
           const itemId = Number(inp.dataset.itemId);
           const spoolName = inp.dataset.spoolName || 'Катушка';
           const color = inp.dataset.color || '#888888';
-          const diff = origW - w; // > 0 вернуть на катушку, < 0 списать с катушки
+          const diff = origW - w;
           sum += w;
           edits.push({ itemId, spoolId, spoolName, color, newW: w, diff });
         }
@@ -1663,19 +1654,9 @@
       }).join('')}</div>`;
     }
 
-    db.auth.onAuthStateChange(async function(event, session) {
-      if (session && session.user) {
-        const changed = !currentUser || currentUser.id !== session.user.id;
-        currentUser = session.user;
-        if (changed) {
-          document.getElementById('login-screen').classList.add('hidden');
-          document.getElementById('app').classList.remove('hidden');
-          setUserEmailDisplay(currentUser.email);
-          await loadData();
-          startRealtime();
-        }
-      } else {
-        await stopRealtime();
+    db.auth.onAuthStateChange(function(event, session) {
+      if (event === 'SIGNED_OUT' || !session || !session.user) {
+        resetSessionState();
       }
     });
 
